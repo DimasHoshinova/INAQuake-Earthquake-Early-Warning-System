@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,16 +28,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,11 +43,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,23 +54,33 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import id.inaquake.eews.model.AlertLevel
-import id.inaquake.eews.model.INDONESIAN_CITIES
+import id.inaquake.eews.model.EarthquakeEvent
+import id.inaquake.eews.model.TsunamiAlert
 import id.inaquake.eews.seismic.SeismicEngine
 import id.inaquake.eews.service.EewsMonitorService
 import id.inaquake.eews.ui.NusantaraRadarMap
 import id.inaquake.eews.viewmodel.EewsTab
 import id.inaquake.eews.viewmodel.EewsViewModel
 import kotlinx.coroutines.flow.StateFlow
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import kotlin.math.max
+
+private val CardShape = RoundedCornerShape(8.dp)
+private val HeroCardShape = RoundedCornerShape(14.dp)
+private val BadgeShape = RoundedCornerShape(6.dp)
+private val BigBadgeShape = RoundedCornerShape(14.dp)
+private val ChipShape = RoundedCornerShape(7.dp)
+
+private val BgPrimary = Color(0xFF070B14)
+private val BgPanel = Color(0xFF0D1424)
+private val BgCard = Color(0xFF121C30)
+private val BgSelected = Color(0x2238BDF8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,8 +88,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = Color(0xFF070B14),
-                    surface = Color(0xFF0D1424),
+                    background = BgPrimary,
+                    surface = BgPanel,
                     primary = Color(0xFF38BDF8)
                 )
             ) {
@@ -89,14 +97,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
-
-private fun formatWib(ms: Long, fallback: String): String {
-    if (ms <= 0L) return fallback
-    val sdf = SimpleDateFormat("dd MMM HH:mm:ss", Locale("id", "ID")).apply {
-        timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-    }
-    return "${sdf.format(Date(ms))} WIB"
 }
 
 private fun magBadgeColor(mag: Double): Color = when {
@@ -111,7 +111,12 @@ private fun magBadgeColor(mag: Double): Color = when {
 fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
-    var showCityMenu by remember { mutableStateOf(false) }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        vm.detectDeviceLocation()
+    }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -122,24 +127,41 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
         }
     }
 
+    // Request device location permission once on launch so GPS/Network auto-location activates seamlessly
+    LaunchedEffect(Unit) {
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse) {
+            locationLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
+        } else {
+            vm.detectDeviceLocation()
+        }
+    }
+
     val filteredRecent = remember(state.snapshot.recentEvents, state.indonesiaOnly) {
         if (!state.indonesiaOnly) state.snapshot.recentEvents
         else state.snapshot.recentEvents.filter { SeismicEngine.isWithinIndonesia(it.latitude, it.longitude) }
     }
 
-    val listItems = when (state.activeTab) {
-        EewsTab.FELT -> state.snapshot.feltEvents.ifEmpty { listOfNotNull(state.snapshot.latestFelt) }
-        EewsTab.CATALOG -> state.snapshot.historicalEvents
-        else -> filteredRecent
+    val listItems = remember(state.activeTab, state.snapshot.feltEvents, state.snapshot.historicalEvents, filteredRecent) {
+        when (state.activeTab) {
+            EewsTab.FELT -> state.snapshot.feltEvents.ifEmpty { listOfNotNull(state.snapshot.latestFelt) }
+            EewsTab.CATALOG -> state.snapshot.historicalEvents
+            else -> filteredRecent
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF070B14))
+            .background(BgPrimary)
     ) {
         // Top Header Bar
-        Surface(color = Color(0xFF0D1424)) {
+        Surface(color = BgPanel) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -167,35 +189,24 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // City selector
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF121C30))
-                                    .clickable { showCityMenu = true }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF22C55E), modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(state.userLocation.name, fontSize = 12.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            DropdownMenu(
-                                expanded = showCityMenu,
-                                onDismissRequest = { showCityMenu = false },
-                                modifier = Modifier.background(Color(0xFF121C30)).height(360.dp)
-                            ) {
-                                INDONESIAN_CITIES.sortedBy { it.name }.forEach { city ->
-                                    DropdownMenuItem(
-                                        text = { Text(city.name, color = Color.White, fontSize = 13.sp) },
-                                        onClick = {
-                                            vm.selectCity(city)
-                                            showCityMenu = false
-                                        }
-                                    )
-                                }
-                            }
+                        // Auto-detected device location pill (tap to re-detect)
+                        Row(
+                            modifier = Modifier
+                                .clip(CardShape)
+                                .background(BgCard)
+                                .clickable { vm.detectDeviceLocation() }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF22C55E), modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "${state.userLocation.name} (${state.userLocation.sourceLabel})",
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         IconButton(onClick = {
@@ -222,7 +233,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
 
                         IconButton(onClick = { vm.toggleSound() }) {
                             Icon(
-                                if (state.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                if (state.soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                 contentDescription = "Sound",
                                 tint = if (state.soundEnabled) Color.White else Color(0xFF94A3B8)
                             )
@@ -236,7 +247,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
 
                 Spacer(Modifier.height(6.dp))
 
-                // Action Row: Map Toggle + Filter + Simulasi Gempa + Simulasi Tsunami + Matikan
+                // Action Row: Map Toggle + Filter + Simulasi + Tsunami + Matikan
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -295,7 +306,6 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                     userLocation = state.userLocation
                 )
 
-                // Active EEWS Countdown Banner on Map
                 val activeWave = state.activeWaveEvent
                 val est = state.estimate
                 if (activeWave != null && est != null) {
@@ -319,7 +329,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                                 fontSize = 12.sp
                             )
                             Text(
-                                "M${String.format(Locale.US, "%.1f", activeWave.magnitude)} • ${activeWave.place}",
+                                "M${activeWave.displayMag} • ${activeWave.place}",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -344,12 +354,11 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                     }
                 }
 
-                // Legend Pill
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(CardShape)
                         .background(Color(0xDD0D1424))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -362,9 +371,9 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                 }
             }
         } else {
-            // Lightweight Default View: Large Hero Earthquake / Standby Card (zero Canvas overhead!)
+            // Lightweight Default View: Large Hero Earthquake / Standby Card
             val heroEq = state.selectedEvent ?: state.snapshot.latestFelt ?: filteredRecent.firstOrNull()
-            val heroEst = remember(heroEq?.id, state.userLocation.name) {
+            val heroEst = remember(heroEq?.id, state.userLocation.name, state.userLocation.latitude) {
                 heroEq?.let { SeismicEngine.calculateEstimate(it, state.userLocation) }
             }
             val activeWave = state.activeWaveEvent
@@ -374,10 +383,10 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(HeroCardShape)
                     .background(
                         if (activeWave != null && heroEst?.alertLevel == AlertLevel.CRITICAL) Color(0xFF3B0A0A)
-                        else Color(0xFF121C30)
+                        else BgCard
                     )
                     .padding(14.dp)
             ) {
@@ -421,15 +430,15 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                         Box(
                             modifier = Modifier
                                 .size(74.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(BigBadgeShape)
                                 .background(magBadgeColor(heroEq.magnitude)),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("MAG", color = Color(0xFF070B14), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("MAG", color = BgPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    String.format(Locale.US, "%.1f", heroEq.magnitude),
-                                    color = Color(0xFF070B14),
+                                    heroEq.displayMag,
+                                    color = BgPrimary,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 28.sp
                                 )
@@ -449,7 +458,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Kedalaman ${heroEq.depthKm} km • ${formatWib(heroEq.originTimeMs, heroEq.originTimeUtc)}",
+                                "Kedalaman ${heroEq.depthKm} km • ${heroEq.displayTimeWib}",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 12.sp
                             )
@@ -488,12 +497,12 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
             }
         }
 
-        // Bottom Panel (Detail Card when Map ON + Tabs + Event List)
+        // Bottom Panel (Detail Card when Map ON + Tabs + Fast Scrollable Event List)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(if (state.mapEnabled) 0.55f else 1f)
-                .background(Color(0xFF0D1424))
+                .background(BgPanel)
         ) {
             if (state.mapEnabled) {
                 val eq = state.selectedEvent
@@ -502,20 +511,20 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF121C30))
+                            .background(BgCard)
                             .padding(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(CardShape)
                                     .background(magBadgeColor(eq.magnitude)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    String.format(Locale.US, "%.1f", eq.magnitude),
-                                    color = Color(0xFF070B14),
+                                    eq.displayMag,
+                                    color = BgPrimary,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 18.sp
                                 )
@@ -524,7 +533,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(eq.place, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "Kedalaman ${eq.depthKm} km • ${formatWib(eq.originTimeMs, eq.originTimeUtc)}",
+                                    "Kedalaman ${eq.depthKm} km • ${eq.displayTimeWib}",
                                     color = Color(0xFF94A3B8),
                                     fontSize = 11.sp
                                 )
@@ -543,7 +552,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF121C30))
+                            .background(BgCard)
                             .padding(10.dp)
                     ) {
                         Text("● STANDBY / NORMAL", color = Color(0xFF22C55E), fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -553,7 +562,7 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
             }
 
             // Tabs
-            Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF0D1424))) {
+            Row(modifier = Modifier.fillMaxWidth().background(BgPanel)) {
                 TabButton("Terkini (${filteredRecent.size})", state.activeTab == EewsTab.RECENT, Modifier.weight(1f)) {
                     vm.setTab(EewsTab.RECENT)
                 }
@@ -568,7 +577,10 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                 }
             }
 
-            // List
+            // Zero-allocation LazyColumn
+            val selectedEqId = state.selectedEvent?.id
+            val selectedTsuId = state.selectedTsunami?.eventId
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -576,63 +588,95 @@ fun InaQuakeAndroidScreen(vm: EewsViewModel = viewModel()) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (state.activeTab == EewsTab.TSUNAMI) {
-                    items(state.snapshot.tsunamiEvents, key = { it.eventId }) { tsu ->
-                        val isSelected = state.selectedTsunami?.eventId == tsu.eventId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) Color(0x2238BDF8) else Color(0xFF121C30))
-                                .clickable { vm.selectOrToggleTsunami(tsu) }
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 42.dp, height = 32.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (tsu.isEnded) Color(0xFF38BDF8) else Color(0xFFC026D3)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(String.format(Locale.US, "%.1f", tsu.magnitude), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${tsu.subject} • ${tsu.area}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${tsu.timesent} • ${tsu.zones.size} zona (${tsu.observations.size} obs)", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                            }
-                        }
+                    items(
+                        items = state.snapshot.tsunamiEvents,
+                        key = { it.eventId },
+                        contentType = { "tsunami" }
+                    ) { tsu ->
+                        TsunamiRow(
+                            tsu = tsu,
+                            isSelected = selectedTsuId == tsu.eventId,
+                            onClick = { vm.selectOrToggleTsunami(tsu) }
+                        )
                     }
                 } else {
-                    items(listItems, key = { "${it.source}-${it.id}" }) { item ->
-                        val isSelected = state.selectedEvent?.id == item.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) Color(0x2238BDF8) else Color(0xFF121C30))
-                                .clickable { vm.selectOrToggleEvent(item) }
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 42.dp, height = 32.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(magBadgeColor(item.magnitude)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(String.format(Locale.US, "%.1f", item.magnitude), color = Color(0xFF070B14), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.place, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${item.depthKm} km • ${formatWib(item.originTimeMs, item.originTimeUtc)}", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                            }
-                        }
+                    items(
+                        items = listItems,
+                        key = { "${it.source}-${it.id}" },
+                        contentType = { "quake" }
+                    ) { item ->
+                        QuakeRow(
+                            item = item,
+                            isSelected = selectedEqId == item.id,
+                            onClick = { vm.selectOrToggleEvent(item) }
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuakeRow(
+    item: EarthquakeEvent,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(if (isSelected) BgSelected else BgCard)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 42.dp, height = 32.dp)
+                .clip(BadgeShape)
+                .background(magBadgeColor(item.magnitude)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(item.displayMag, color = BgPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(item.place, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${item.depthKm} km • ${item.displayTimeWib}", color = Color(0xFF94A3B8), fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun TsunamiRow(
+    tsu: TsunamiAlert,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(if (isSelected) BgSelected else BgCard)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 42.dp, height = 32.dp)
+                .clip(BadgeShape)
+                .background(if (tsu.isEnded) Color(0xFF38BDF8) else Color(0xFFC026D3)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(String.format(Locale.US, "%.1f", tsu.magnitude), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text("${tsu.subject} • ${tsu.area}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${tsu.timesent} • ${tsu.zones.size} zona (${tsu.observations.size} obs)", color = Color(0xFF94A3B8), fontSize = 11.sp, maxLines = 1)
         }
     }
 }
@@ -642,7 +686,7 @@ private fun IsolatedCountdownText(
     waveElapsedFlow: StateFlow<Double>,
     sWaveArrivalSec: Double,
     color: Color,
-    fontSize: androidx.compose.ui.unit.TextUnit
+    fontSize: TextUnit
 ) {
     val elapsed by waveElapsedFlow.collectAsState()
     val remaining = max(0.0, sWaveArrivalSec - elapsed)
@@ -658,8 +702,8 @@ private fun IsolatedCountdownText(
 private fun HeroMetricBox(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF070B14))
+            .clip(CardShape)
+            .background(BgPrimary)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Text(label, color = Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -673,8 +717,8 @@ private fun SmallChipButton(text: String, bg: Color, fg: Color, onClick: () -> U
     Button(
         onClick = onClick,
         colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg),
-        shape = RoundedCornerShape(7.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        shape = ChipShape,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         modifier = Modifier.height(30.dp)
     ) {
         Text(text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

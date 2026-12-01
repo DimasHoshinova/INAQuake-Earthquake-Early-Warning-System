@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import id.inaquake.eews.model.CoastalSegment
 import id.inaquake.eews.model.EarthquakeEvent
@@ -144,8 +145,9 @@ fun NusantaraRadarMap(
             .background(Color(0xFF060B16))
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
+                    if (size.width <= 0 || !zoom.isFinite()) return@detectTransformGestures
                     val newZoom = (zoomScale * zoom).coerceIn(0.8f, 10.0f)
-                    val pxPerDeg = (size.width / 48f) * newZoom
+                    val pxPerDeg = ((size.width / 48f) * newZoom).coerceAtLeast(0.1f)
                     centerLon = (centerLon - pan.x / pxPerDeg).coerceIn(90f, 146f)
                     centerLat = (centerLat + pan.y / pxPerDeg).coerceIn(-14f, 10f)
                     zoomScale = newZoom
@@ -236,16 +238,22 @@ fun NusantaraRadarMap(
                                 center = Offset(x, y)
                             )
                             if (zoomScale >= 2.4f || isUser) {
-                                drawText(
-                                    textMeasurer = textMeasurer,
-                                    text = city.name,
-                                    topLeft = Offset(x + 8f, y - 7f),
-                                    style = TextStyle(
-                                        color = if (isUser) Color(0xFF86EFAC) else Color(0xFFCBD5E1),
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isUser) FontWeight.Bold else FontWeight.Normal
+                                val labelX = x + 8f
+                                val labelY = y - 7f
+                                if (labelX >= 0f && labelX <= size.width - 24f && labelY >= 0f && labelY <= size.height - 16f) {
+                                    drawText(
+                                        textMeasurer = textMeasurer,
+                                        text = city.name,
+                                        topLeft = Offset(labelX, labelY),
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        style = TextStyle(
+                                            color = if (isUser) Color(0xFF86EFAC) else Color(0xFFCBD5E1),
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isUser) FontWeight.Bold else FontWeight.Normal
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
 
@@ -253,14 +261,21 @@ fun NusantaraRadarMap(
                         if (selectedTsunami != null) {
                             for (obs in selectedTsunami.observations) {
                                 val pt = Offset(projectX(obs.longitude), projectY(obs.latitude))
+                                if (pt.x < -10f || pt.x > size.width + 10f || pt.y < -10f || pt.y > size.height + 10f) continue
                                 drawCircle(color = Color(0xFF38BDF8), radius = 6f, center = pt)
                                 drawCircle(color = Color.White, radius = 6f, center = pt, style = Stroke(width = 2f))
-                                drawText(
-                                    textMeasurer = textMeasurer,
-                                    text = "${obs.location} (${String.format("%.2f", obs.heightM)}m)",
-                                    topLeft = Offset(pt.x + 8f, pt.y - 8f),
-                                    style = TextStyle(color = Color(0xFFF8FAFC), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                )
+                                val labelX = pt.x + 8f
+                                val labelY = pt.y - 8f
+                                if (labelX >= 0f && labelX <= size.width - 24f && labelY >= 0f && labelY <= size.height - 16f) {
+                                    drawText(
+                                        textMeasurer = textMeasurer,
+                                        text = "${obs.location} (${String.format("%.2f", obs.heightM)}m)",
+                                        topLeft = Offset(labelX, labelY),
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        style = TextStyle(color = Color(0xFFF8FAFC), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    )
+                                }
                             }
                         }
                     }

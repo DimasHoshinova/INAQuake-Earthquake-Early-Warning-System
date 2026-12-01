@@ -1,7 +1,14 @@
 package id.inaquake.eews.viewmodel
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import id.inaquake.eews.audio.EewsAlertPlayer
@@ -28,6 +35,7 @@ import kotlinx.coroutines.launch
 
 enum class EewsTab { RECENT, FELT, TSUNAMI, CATALOG }
 
+@Immutable
 data class EewsUiState(
     val snapshot: EewsSnapshot = EewsSnapshot(),
     val outlines: List<List<Pair<Double, Double>>> = emptyList(),
@@ -68,6 +76,7 @@ class EewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        detectDeviceLocation()
         // Do NOT load heavy map JSON on startup; only load when user turns Peta ON
         viewModelScope.launch {
             syncBmkg(includeCatalog = true)
@@ -93,14 +102,68 @@ class EewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadSavedCity(): UserLocation {
         val savedName = prefs.getString(PREF_CITY, null)
+        val savedLat = prefs.getFloat("selected_lat", Float.NaN)
+        val savedLon = prefs.getFloat("selected_lon", Float.NaN)
+        if (!savedName.isNullOrBlank() && !savedLat.isNaN() && !savedLon.isNaN()) {
+            return UserLocation(savedName, savedLat.toDouble(), savedLon.toDouble(), "Tersimpan")
+        }
         return INDONESIAN_CITIES.find { it.name == savedName } ?: INDONESIAN_CITIES.first()
     }
 
-    fun selectCity(city: UserLocation) {
-        prefs.edit().putString(PREF_CITY, city.name).apply()
+    private fun applyUserLocation(loc: UserLocation) {
+        prefs.edit()
+            .putString(PREF_CITY, loc.name)
+            .putFloat("selected_lat", loc.latitude.toFloat())
+            .putFloat("selected_lon", loc.longitude.toFloat())
+            .apply()
         _uiState.update { state ->
-            val est = state.selectedEvent?.let { SeismicEngine.calculateEstimate(it, city) }
-            state.copy(userLocation = city, estimate = est)
+            val est = state.selectedEvent?.let { SeismicEngine.calculateEstimate(it, loc) }
+            state.copy(userLocation = loc, estimate = est)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun detectDeviceLocation() {
+        val ctx = getApplication<Application>()
+        val hasLocationPerm =
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        if (hasLocationPerm) {
+            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            var best: Location? = null
+            if (lm != null) {
+                for (p in providers) {
+                    val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
+                    if (best == null || loc.time > best.time) {
+                        best = loc
+                    }
+                }
+            }
+            if (best != null) {
+                val nearest = INDONESIAN_CITIES.minByOrNull {
+                    SeismicEngine.haversineKm(best.latitude, best.longitude, it.latitude, it.longitude)
+                }
+                val distKm = nearest?.let {
+                    SeismicEngine.haversineKm(best.latitude, best.longitude, it.latitude, it.longitude)
+                } ?: Double.MAX_VALUE
+                val label = if (distKm < 90.0 && nearest != null) nearest.name else "Lokasi Perangkat"
+                applyUserLocation(UserLocation(label, best.latitude, best.longitude, "GPS"))
+                return
+            }
+        }
+
+        // Fallback to IP geolocation if GPS/Network provider has no cached fix or permission denied
+        viewModelScope.launch {
+            val ipLoc = BmkgClient.fetchIpLocation()
+            if (ipLoc != null) {
+                applyUserLocation(ipLoc)
+            }
         }
     }
 

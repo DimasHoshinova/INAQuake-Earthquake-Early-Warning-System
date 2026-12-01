@@ -51,8 +51,10 @@ class EewsMonitorService : Service() {
                             ) {
                                 lastAlertId = felt.id
                                 val prefs = getSharedPreferences("inaquake_prefs", Context.MODE_PRIVATE)
-                                val cityName = prefs.getString("selected_city", INDONESIAN_CITIES.first().name)
-                                val city = INDONESIAN_CITIES.find { it.name == cityName } ?: INDONESIAN_CITIES.first()
+                                val cityName = prefs.getString("selected_city", INDONESIAN_CITIES.first().name) ?: INDONESIAN_CITIES.first().name
+                                val savedLat = prefs.getFloat("selected_lat", INDONESIAN_CITIES.first().latitude.toFloat()).toDouble()
+                                val savedLon = prefs.getFloat("selected_lon", INDONESIAN_CITIES.first().longitude.toFloat()).toDouble()
+                                val city = id.inaquake.eews.model.UserLocation(cityName, savedLat, savedLon)
                                 val est = SeismicEngine.calculateEstimate(felt, city)
                                 postQuakeNotification(
                                     title = "PERINGATAN GEMPA M${String.format("%.1f", felt.magnitude)}",

@@ -1,5 +1,8 @@
 package id.inaquake.eews.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class EarthquakeEvent(
     val id: String,
     val source: String,
@@ -11,22 +14,27 @@ data class EarthquakeEvent(
     val longitude: Double,
     val originTimeUtc: String,
     val originTimeMs: Long,
+    val displayTimeWib: String = originTimeUtc,
+    val displayMag: String = String.format(java.util.Locale.US, "%.1f", magnitude),
     val felt: String? = null,
     val potential: String? = null,
     val tsunami: Boolean = false,
     val isSimulation: Boolean = false
 )
 
+@Immutable
 data class UserLocation(
     val name: String,
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    val sourceLabel: String = "Auto"
 )
 
 enum class AlertLevel {
     NORMAL, ADVISORY, WARNING, CRITICAL
 }
 
+@Immutable
 data class SeismicEstimate(
     val distanceEpicenterKm: Double,
     val distanceHypocenterKm: Double,
@@ -38,6 +46,7 @@ data class SeismicEstimate(
     val alertLevel: AlertLevel
 )
 
+@Immutable
 data class TsunamiWarningZone(
     val province: String,
     val district: String,
@@ -46,6 +55,7 @@ data class TsunamiWarningZone(
     val etaTime: String
 )
 
+@Immutable
 data class TsunamiObservation(
     val location: String,
     val latitude: Double,
@@ -55,6 +65,7 @@ data class TsunamiObservation(
     val time: String
 )
 
+@Immutable
 data class TsunamiAlert(
     val eventId: String,
     val subject: String,
@@ -73,6 +84,7 @@ data class TsunamiAlert(
     val isSimulation: Boolean = false
 )
 
+@Immutable
 data class CoastalSegment(
     val id: String,
     val province: String,
@@ -81,6 +93,7 @@ data class CoastalSegment(
     val points: List<Pair<Double, Double>>
 )
 
+@Immutable
 data class EewsSnapshot(
     val latestFelt: EarthquakeEvent? = null,
     val feltEvents: List<EarthquakeEvent> = emptyList(),

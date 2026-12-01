@@ -19,6 +19,7 @@ import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
@@ -30,6 +31,43 @@ object BmkgClient {
     private const val BMKG_RECENT_QL_URL = "https://cdn.bmkg.go.id/3mgempaQL.json"
     private const val BMKG_CATALOG_URL = "https://cdn.bmkg.go.id/katalog_gempa.json"
     private const val BMKG_TSUNAMI_XML_URL = "https://cdn.bmkg.go.id/last30tsunamievent.xml"
+
+    private val wibTimeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    private val wibFormatter = ThreadLocal.withInitial {
+        SimpleDateFormat("dd MMM HH:mm:ss", Locale("id", "ID")).apply {
+            timeZone = wibTimeZone
+        }
+    }
+
+    fun formatWibOnce(ms: Long, fallback: String): String {
+        if (ms <= 0L) return fallback
+        return "${wibFormatter.get()?.format(Date(ms)) ?: fallback} WIB"
+    }
+
+    suspend fun fetchIpLocation(): id.inaquake.eews.model.UserLocation? = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = URL("https://ipwho.is/")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 6_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "InaQuake-EEWS-Android/1.0")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(raw)
+                if (!json.optBoolean("success", false)) return@runCatching null
+                val lat = json.optDouble("latitude", Double.NaN)
+                val lon = json.optDouble("longitude", Double.NaN)
+                if (lat.isNaN() || lon.isNaN()) return@runCatching null
+                val city = json.optString("city").ifBlank { json.optString("region", "Lokasi Perangkat") }
+                id.inaquake.eews.model.UserLocation(city, lat, lon, sourceLabel = "IP")
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
 
     private fun fetchText(baseUrl: String): String {
         val url = URL("$baseUrl?t=${System.currentTimeMillis()}")
@@ -107,6 +145,7 @@ object BmkgClient {
             longitude = lon,
             originTimeUtc = sent,
             originTimeMs = ms,
+            displayTimeWib = formatWibOnce(ms, sent),
             felt = info.optString("felt").takeIf { it.isNotBlank() },
             potential = potential,
             tsunami = potential?.lowercase()?.contains("berpotensi tsunami") == true
@@ -140,6 +179,7 @@ object BmkgClient {
                     longitude = lon,
                     originTimeUtc = dt,
                     originTimeMs = ms,
+                    displayTimeWib = formatWibOnce(ms, dt),
                     felt = item.optString("Dirasakan").takeIf { it.isNotBlank() },
                     potential = "Gempa Dirasakan (BMKG)"
                 )
@@ -176,7 +216,8 @@ object BmkgClient {
                     latitude = lat,
                     longitude = lon,
                     originTimeUtc = timeStr,
-                    originTimeMs = ms
+                    originTimeMs = ms,
+                    displayTimeWib = formatWibOnce(ms, timeStr)
                 )
             )
         }
@@ -223,6 +264,7 @@ object BmkgClient {
                     longitude = lon,
                     originTimeUtc = "$dateStr $otUtc",
                     originTimeMs = ms,
+                    displayTimeWib = formatWibOnce(ms, "$dateStr $otUtc"),
                     felt = props.optString("dirasakan").takeIf { it.isNotBlank() },
                     potential = if (tsunami) "Berpotensi Tsunami" else null,
                     tsunami = tsunami
